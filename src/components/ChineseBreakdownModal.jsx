@@ -93,7 +93,12 @@ export default function ChineseBreakdownModal({
   const [verses, setVerses] = useState([]);
   const [idx, setIdx] = useState(0);
   const [status, setStatus] = useState('loading'); // loading | ready | missing
+  const [maxChap, setMaxChap] = useState(null); // last chapter in the loaded book file (null = unknown, e.g. CSV fallback)
   const [speechRate, setSpeechRate] = useState(0.75);
+  // Which dialect right-click reads aloud in (like the Mandarin/Cantonese header in study-chinese.html)
+  const [dialect, setDialect] = useState(() => {
+    try { return localStorage.getItem('chinese-breakdown-dialect') === 'cantonese' ? 'cantonese' : 'mandarin'; } catch { return 'mandarin'; }
+  });
   const [fontScale, setFontScale] = useState(() => {
     try { return parseFloat(localStorage.getItem('chinese-breakdown-font-scale')) || 1; } catch { return 1; }
   });
@@ -102,6 +107,10 @@ export default function ChineseBreakdownModal({
   useEffect(() => {
     try { localStorage.setItem('chinese-breakdown-font-scale', String(fontScale)); } catch {}
   }, [fontScale]);
+
+  useEffect(() => {
+    try { localStorage.setItem('chinese-breakdown-dialect', dialect); } catch {}
+  }, [dialect]);
 
   // Chapter (←/→) and verse (↑/↓) changes jump back to the top of the scroll area
   useEffect(() => {
@@ -123,6 +132,7 @@ export default function ChineseBreakdownModal({
         let parsed = null;
         const bookData = await loadBookJson(slug);
         if (bookData) {
+          if (!cancelled) setMaxChap(Math.max(...Object.keys(bookData).map(Number)));
           parsed = bookData[String(chap)] || [];
         } else {
           // Fallback: per-chapter CSVs under public/chinese_breakdown/<slug>/
@@ -176,6 +186,22 @@ export default function ChineseBreakdownModal({
   const btnBg = isDarkMode ? '#444' : isSepiaMode ? '#d4c9a8' : '#e5e7eb';
 
   const verse = verses[idx];
+  const speakLang = dialect === 'cantonese' ? 'zh-HK' : 'zh-CN';
+  // Right-click reads the text under the cursor in the chosen dialect (instead of the browser menu)
+  const speakOnRightClick = (text) => (e) => {
+    e.preventDefault();
+    speakChinese(text, speakLang, speechRate);
+  };
+  const dialectBtn = (key, label) => (
+    <button
+      onClick={() => setDialect(key)}
+      className="px-2 py-1 rounded text-sm font-semibold"
+      style={dialect === key ? { background: accent, color: '#fff' } : { background: btnBg, color: textColor }}
+      title={`Right-click reads aloud in ${label}`}
+    >
+      {label}
+    </button>
+  );
 
   return (
     <div
@@ -190,6 +216,8 @@ export default function ChineseBreakdownModal({
           </span>
         </div>
         <div className="flex items-center gap-2">
+          {dialectBtn('mandarin', 'Mandarin')}
+          {dialectBtn('cantonese', 'Cantonese')}
           <button
             onClick={() => setFontScale(s => Math.max(0.6, +(s - 0.1).toFixed(2)))}
             className="px-2 py-1 rounded text-sm font-semibold"
@@ -227,6 +255,42 @@ export default function ChineseBreakdownModal({
         </div>
       </div>
 
+      {status === 'ready' && verses.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2" style={{ borderBottom: `1px solid ${border}` }}>
+          <button
+            onClick={() => setIdx(i => Math.max(0, i - 1))}
+            disabled={idx === 0}
+            className="px-3 py-1 rounded text-sm disabled:opacity-40"
+            style={{ background: btnBg, color: textColor }}
+          >
+            ↑ Prev verse
+          </button>
+          <button
+            onClick={() => setIdx(i => Math.min(verses.length - 1, i + 1))}
+            disabled={idx === verses.length - 1}
+            className="px-3 py-1 rounded text-sm disabled:opacity-40"
+            style={{ background: btnBg, color: textColor }}
+          >
+            ↓ Next verse
+          </button>
+          <span className="text-xs" style={{ color: subText }}>
+            {idx + 1} / {verses.length}
+          </span>
+          <button
+            onClick={() => { setChap(c => c + 1); setIdx(0); }}
+            disabled={maxChap !== null && chap >= maxChap}
+            className="px-3 py-1 rounded text-sm disabled:opacity-40"
+            style={{ background: btnBg, color: textColor }}
+            title="Next chapter (→)"
+          >
+            → Next chapter
+          </button>
+          <span className="ml-auto text-xs" style={{ color: subText }}>
+            Right-click a sentence or word to hear it read aloud ({dialect === 'cantonese' ? 'Cantonese' : 'Mandarin'})
+          </span>
+        </div>
+      )}
+
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4" style={{ zoom: fontScale }}>
         {status === 'loading' ? (
           <div style={{ color: subText }}>Loading...</div>
@@ -237,44 +301,32 @@ export default function ChineseBreakdownModal({
           </div>
         ) : (
           <>
-            <div className="text-2xl leading-relaxed mb-4" style={{ color: accent }}>{verse.sentence}</div>
+            <div
+              className="text-2xl leading-relaxed mb-4"
+              style={{ color: accent }}
+              title="Right-click to read aloud"
+              onContextMenu={speakOnRightClick(verse.sentence)}
+            >{verse.sentence}</div>
             <table className="w-full text-left">
               <tbody>
                 {verse.words.map((w, i) => (
-                  <tr key={i} style={{ borderTop: `1px solid ${border}` }}>
+                  <tr
+                    key={i}
+                    style={{ borderTop: `1px solid ${border}` }}
+                    onContextMenu={speakOnRightClick(w.zh)}
+                  >
                     <td className="py-2 pr-3 text-xl whitespace-nowrap">{w.zh}</td>
                     <td
                       className="py-2 pr-3 whitespace-nowrap"
                       style={{ color: accent, cursor: 'pointer' }}
-                      title={`Read aloud: ${w.zh}`}
-                      onClick={() => speakChinese(w.zh, 'zh-CN', speechRate)}
+                      title={`Read aloud: ${w.zh} (or right-click the row)`}
+                      onClick={() => speakChinese(w.zh, speakLang, speechRate)}
                     >{w.pinyin}</td>
                     <td className="py-2" style={{ color: subText }}>{w.en}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            <div className="mt-4 flex gap-2">
-              <button
-                onClick={() => setIdx(i => Math.max(0, i - 1))}
-                disabled={idx === 0}
-                className="px-3 py-1 rounded text-sm disabled:opacity-40"
-                style={{ background: btnBg, color: textColor }}
-              >
-                ↑ Prev verse
-              </button>
-              <button
-                onClick={() => setIdx(i => Math.min(verses.length - 1, i + 1))}
-                disabled={idx === verses.length - 1}
-                className="px-3 py-1 rounded text-sm disabled:opacity-40"
-                style={{ background: btnBg, color: textColor }}
-              >
-                ↓ Next verse
-              </button>
-              <span className="ml-auto self-center text-xs" style={{ color: subText }}>
-                {idx + 1} / {verses.length}
-              </span>
-            </div>
           </>
         )}
       </div>
