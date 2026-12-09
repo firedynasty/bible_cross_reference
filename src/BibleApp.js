@@ -13,6 +13,7 @@ import ChineseBreakdownModal from './components/ChineseBreakdownModal';
 import SongMemorizeModal, { parseSongTxt } from './components/SongMemorizeModal';
 import { getStorytimeAudioUrl } from './data/storytimeAudio';
 import { getRhymeAudioUrl } from './data/rhymeAudio';
+import { getBaseUrl } from './lib/utils';
 import ChapterAudioModal from './components/ChapterAudioModal';
 import RhymeSongsModal from './components/RhymeSongsModal';
 
@@ -46,34 +47,7 @@ const linksOut = {
   "Test" : "https://www.google.com"
 };
 
-// Helper function to handle base URL for different environments
-const getBaseUrl = () => {
-  // Explicitly log the hostname for debugging
-  const hostname = window.location.hostname;
-  const pathname = window.location.pathname;
-  console.log('Current hostname for path detection:', hostname);
-  console.log('Current pathname for path detection:', pathname);
-  
-  // For GitHub Pages, use the repository name as base URL
-  const isGitHubPages = 
-    hostname.includes('github.io') || 
-    hostname.includes('firedynasty.github.io');
-  
-  // If running on GitHub Pages or the path already includes the repo name
-  if (isGitHubPages || pathname.includes('/bible_cross_reference')) {
-    console.log('Detected GitHub Pages environment, using /bible_cross_reference base');
-    return '/bible_cross_reference';
-  }
-  
-  // For Vercel deployment
-  if (hostname.includes('vercel.app')) {
-    console.log('Detected Vercel deployment environment, using empty base');
-    return '';
-  }
-  
-  console.log('Using default empty base path');
-  return '';
-};
+// getBaseUrl moved to src/lib/utils.js (imported above)
 
 // Helper function to parse and render glosses from parentheses
 const renderWithGlosses = (text, showGlosses) => {
@@ -1745,6 +1719,15 @@ const BibleApp = () => {
     { abbrev: 'is', name: 'Isaiah', chapters: 66 },
     { abbrev: 'job', name: 'Job', chapters: 42 },
     { abbrev: 'jo', name: 'John', chapters: 21 },
+    { abbrev: 'ex', name: 'Exodus', chapters: 40 },
+    { abbrev: 'lv', name: 'Leviticus', chapters: 27 },
+    { abbrev: 'nm', name: 'Numbers', chapters: 36 },
+    { abbrev: 'dt', name: 'Deuteronomy', chapters: 34 },
+    { abbrev: 'ob', name: 'Obadiah', chapters: 1 },
+    { abbrev: 'jl', name: 'Joel', chapters: 3 },
+    { abbrev: 'hg', name: 'Haggai', chapters: 2 },
+    { abbrev: 'phm', name: 'Philemon', chapters: 1 },
+    { abbrev: 'jd', name: 'Jude', chapters: 1 },
   ];
   // One-line explanations shown under each name in the Toggle Buttons modal (only for buttons whose behaviour is known)
   const featureDescriptions = {
@@ -2933,25 +2916,8 @@ const BibleApp = () => {
   // Story Time data
   const [storytimeData, setStorytimeData] = useState(null);
 
-  // Chinese word-by-word breakdown data (combined JSON)
-  const [chineseBreakdownJson, setChineseBreakdownJson] = useState(null);
-
-  // Load Chinese breakdown JSON on startup
-  useEffect(() => {
-    const loadChineseBreakdown = async () => {
-      try {
-        const baseUrl = getBaseUrl();
-        const response = await fetch(`${baseUrl}/chinese_breakdown.json`);
-        if (response.ok) {
-          const data = await response.json();
-          setChineseBreakdownJson(data);
-        }
-      } catch (error) {
-        console.log('No chinese_breakdown.json found');
-      }
-    };
-    loadChineseBreakdown();
-  }, []);
+  // Chinese breakdown is fetched per book by ChineseBreakdownModal
+  // (public/chinese_breakdown_books/<slug>.json) — no startup download.
 
   // Load Story Time JSON on startup
   useEffect(() => {
@@ -9632,7 +9598,7 @@ const BibleApp = () => {
 
             {/* Quick links to books with rhyme summaries */}
             <div style={{ borderTop: `2px solid ${isDarkMode ? '#555' : '#ddd'}`, marginTop: 12, marginBottom: 12 }} />
-            <div style={{ marginBottom: 6, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, color: isDarkMode ? '#bb8899' : '#e06688', paddingLeft: 4 }}>Rhyme Books (11)</div>
+            <div style={{ marginBottom: 6, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, color: isDarkMode ? '#bb8899' : '#e06688', paddingLeft: 4 }}>Rhyme Books ({rhymeBooks.length})</div>
             <div style={{ margin: '0 0 8px', fontSize: 11, color: isDarkMode ? '#aaa' : '#777' }}>Open a book at chapter 1 with Bible Rhyme in pane 2.</div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6, marginBottom: 16 }}>
               {rhymeBooks.map(book => {
@@ -12741,7 +12707,6 @@ const BibleApp = () => {
         startVerseNumber={chineseBreakdownData?.verseNumber}
         isDarkMode={isDarkMode}
         isSepiaMode={isSepiaMode}
-        data={chineseBreakdownJson}
       />
       <VerseMemorizeModal
         open={!!memorizeModalData}

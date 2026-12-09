@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """
-Combine public/chinese_breakdown/<book>/<book>_<chapter>.csv files into a
-single public/chinese_breakdown.json that the app preloads on startup
-(like en_web.json, storytime.json, etc).
+Build one JSON file per book from the per-chapter CSVs:
 
-Layout: { "Genesis": { "1": [ { "number": 1, "sentence": "...", "words": [ {"zh": ..., "pinyin": ..., "en": ...} ] } ] } }
+    public/chinese_breakdown/<book>/<book>_<chapter>.csv
+      -> public/chinese_breakdown_books/<book>.json
+
+The Chinese modal loads only the file for the book being viewed (there is no
+combined public/chinese_breakdown.json any more; it was 32 MB loaded at startup).
+
+Per-book layout: { "1": [ { "number": 1, "sentence": "...", "words": [ {"zh": ..., "pinyin": ..., "en": ...} ] } ] }
+The file name is the CSV folder name ("song_of_solomon", "1_samuel"), which
+is the same slug the modal computes (book name lowercased, spaces -> "_").
 
 Usage:
   python3 combine_chinese_breakdown.py
@@ -15,12 +21,7 @@ import json
 import os
 
 IN_DIR = os.path.join('public', 'chinese_breakdown')
-OUT_PATH = os.path.join('public', 'chinese_breakdown.json')
-
-
-def display_name(dir_name):
-    # "genesis" -> "Genesis", "1_samuel" -> "1 Samuel"
-    return ' '.join(w.capitalize() for w in dir_name.split('_'))
+OUT_DIR = os.path.join('public', 'chinese_breakdown_books')
 
 
 def parse_chapter(path):
@@ -45,7 +46,9 @@ def parse_chapter(path):
 
 
 def main():
-    data = {}
+    os.makedirs(OUT_DIR, exist_ok=True)
+    books = 0
+    total = 0
     for book_dir in sorted(os.listdir(IN_DIR)):
         book_path = os.path.join(IN_DIR, book_dir)
         if not os.path.isdir(book_path):
@@ -58,15 +61,17 @@ def main():
             verses = parse_chapter(os.path.join(book_path, name))
             if verses:
                 chapters[str(chap)] = verses
-        if chapters:
-            data[display_name(book_dir)] = chapters
+        if not chapters:
+            continue
+        # Chapters in numeric order so the output is stable between runs
+        chapters = {k: chapters[k] for k in sorted(chapters, key=int)}
+        out_path = os.path.join(OUT_DIR, book_dir + '.json')
+        with open(out_path, 'w', encoding='utf-8') as f:
+            json.dump(chapters, f, ensure_ascii=False, separators=(',', ':'))
+        books += 1
+        total += len(chapters)
 
-    with open(OUT_PATH, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
-
-    total = sum(len(ch) for ch in data.values())
-    size_kb = os.path.getsize(OUT_PATH) // 1024
-    print(f'{OUT_PATH}: {len(data)} books, {total} chapters, {size_kb} KB')
+    print(f'{OUT_DIR}/: {books} books, {total} chapters')
 
 
 if __name__ == '__main__':

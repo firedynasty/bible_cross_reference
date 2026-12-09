@@ -2,7 +2,8 @@ CHINESE BREAKDOWN — RUNBOOK FOR NEW BOOKS
 ==========================================
 
 Goal: generate word-by-word Chinese breakdowns for a book and make them
-show up in the app's 中文 modal (which preloads public/chinese_breakdown.json).
+show up in the app's 中文 modal (which loads public/chinese_breakdown_books/<book>.json
+for just the book being viewed; there is no combined file any more).
 
 Genesis (chapters 1-50) is already done. Work one book at a time, in order:
 Exodus, Leviticus, Numbers, Deuteronomy, Joshua, ...
@@ -42,7 +43,40 @@ Notes:
   interrupted run can just be re-run.
 - Output CSVs land in public/chinese_breakdown/<book>/<book>_<ch>.csv
 - When the run finishes it AUTOMATICALLY re-runs the combiner, so
-  public/chinese_breakdown.json is rebuilt with the new book included.
+  public/chinese_breakdown_books/<book>.json is rebuilt with the new book included.
+
+LOCAL GEMMA PILOT — generate one chapter without a hosted LLM
+-------------------------------------------------------------
+The Gemma generator uses natural_nlp for word segmentation and pinyin, then
+asks the local Ollama model only for English glosses. The Ollama macOS app
+registers as a background login item by default. Check System Settings >
+General > Login Items & Extensions > Allow in Background > Ollama if it is not
+available after login.
+
+Download the model once (this also opens an interactive chat):
+
+    ollama run gemma4:e4b
+
+The downloaded model stays on disk, so you do not need to download it after
+each restart or leave the interactive chat open. Ollama loads the model into
+memory when a request needs it and unloads it after a period of inactivity.
+If the Ollama app is not running, open it first; for a CLI-only setup, start
+the server with `ollama serve`.
+
+Install natural_nlp's Python dependencies into the Python environment used
+below, if needed:
+
+    python3 -m pip install -r /Users/stanleytan/Documents/technical/ollama/natural_nlp/requirements.txt
+
+From the vercel_bible_current repository root, run the first pilot chapter:
+
+    python3 generate_chinese_breakdown_gemma.py Exodus 1
+
+This writes public/chinese_breakdown/exodus/exodus_1.csv and rebuilds
+public/chinese_breakdown_books/<book>.json. It batches five verses per Ollama request,
+checks that Gemma returns the exact supplied tokens in order, and leaves an
+existing CSV untouched unless --overwrite is passed. The natural_nlp folder
+can be set explicitly with --natural-nlp if it moves.
 
 
 STEP 2 — compile everything together (any session can do this)
@@ -52,14 +86,14 @@ or adding CSVs from another session):
 
     python3 combine_chinese_breakdown.py
 
-It scans public/chinese_breakdown/*/ and rewrites public/chinese_breakdown.json.
-The app preloads that single JSON on startup — no app code changes needed
-when adding books.
+It scans public/chinese_breakdown/*/ and rewrites public/chinese_breakdown_books/<book>.json
+(one file per book). The app fetches only the book being viewed — no app code
+changes needed when adding books.
 
 
 STEP 3 — verify
 ---------------
-    node -e "const d=require('./public/chinese_breakdown.json'); console.log(Object.keys(d)); console.log('Exodus chapters:', Object.keys(d.Exodus||{}).length)"
+    node -e "const d=require('./public/chinese_breakdown_books/exodus.json'); console.log('Exodus chapters:', Object.keys(d).length)"
 
 Then in the app: open the 中文 modal on the new book and arrow through
 chapters/verses.
@@ -67,6 +101,71 @@ chapters/verses.
 
 STEP 4 — commit and push
 ------------------------
-    git add bible_chinese/<Book>/ public/chinese_breakdown/<book>/ public/chinese_breakdown.json
+    git add bible_chinese/<Book>/ public/chinese_breakdown/<book>/ public/chinese_breakdown_books/<book>.json
     git commit -m "Add Chinese breakdown for <Book>"
     git push
+
+
+OPENAI GENERATOR — WHOLE BIBLE IN ONE COMMAND
+=============================================
+generate_chinese_breakdown_openai.py now takes a book, a book + chapter, or
+"all". natural_nlp (jieba + pypinyin + CC-CEDICT) does segmentation and
+tone-marked pinyin locally; OpenAI only supplies the English glosses.
+
+    export OPENAI_API_KEY='...'
+
+    python3 generate_chinese_breakdown_openai.py Exodus 1     # one chapter
+    python3 generate_chinese_breakdown_openai.py Exodus       # whole book
+    python3 generate_chinese_breakdown_openai.py all          # whole Bible
+    python3 generate_chinese_breakdown_openai.py all --dry-run  # free check
+    python3 generate_chinese_breakdown_openai.py all --workers 8
+
+IMPORTANT — INTERPRETER
+    jieba/pypinyin/opencc/pycccedict are installed only in anaconda's python:
+        /Users/stanleytan/anaconda3/bin/python3
+    A normal terminal picks that up as `python3`. Homebrew's python3 fails
+    with "No module named 'jieba'".
+
+Behaviour:
+- Resumable. Chapters that already have a CSV are skipped, so re-running the
+  same command continues where it stopped.
+- One bad chapter never stops the run. Failures are listed at the end and
+  written to chinese_breakdown_failures.txt; re-run to retry just those.
+- --workers N glosses N chapters at once (default 4).
+- public/chinese_breakdown_books/ is rebuilt once at the end of the run.
+- --limit N stops after N chapters, for a small paid trial.
+- --dry-run segments with natural_nlp only: no API calls, no CSVs written,
+  no money spent. Use it to check sources before a long run.
+
+PROPER-NAME PASS
+----------------
+jieba does not know biblical transliterations, so 約拿 used to segment as
+約 + 拿 and get glossed "Jo-" + "nah". Before glossing, the script asks OpenAI
+for the proper names in each chapter, keeps only spans that occur verbatim,
+drops spans that are a name plus an ordinary word (約拿大大), and adds the rest
+to jieba in both Traditional and Simplified at a high frequency so they beat
+overlapping common words (約拿出城 -> 約拿 + 出 + 城).
+
+Names are cached in chinese_bible_names.json and reused for free on re-runs.
+--no-names skips the pass; --names-file adds your own list, one name per line.
+
+KNOWN SOURCE CORRUPTION — 68 VERSES
+-----------------------------------
+68 verses in 48 chapters are the bare placeholder line "a" in bible_chinese
+(and in public/zh_cuv.json, so the corruption is upstream of this repo). The
+pattern: the PREVIOUS line holds two verses merged together, and the "a" line
+should hold the second one.
+
+    awk 'length($0) < 5 && length($0) > 0 {print FILENAME": line "FNR}' \
+        bible_chinese/*/*.txt
+
+The generator no longer crashes on these. It writes the verse with no word
+rows so verse numbering stays aligned with the app, and lists every one at the
+end of the run. Splitting the merged verse in the .txt and re-running that
+chapter with --overwrite fixes it. Worst offender: Numbers 1 (13 verses).
+
+PINYIN SPACING
+--------------
+natural_nlp writes pinyin one syllable at a time ("yǐ sè liè"); the older
+Genesis CSVs, generated through `claude -p`, run them together ("qǐchū").
+--join-pinyin strips the spaces if you want the Genesis look everywhere.

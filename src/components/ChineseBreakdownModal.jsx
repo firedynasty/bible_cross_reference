@@ -1,4 +1,25 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { getBaseUrl } from '../lib/utils';
+
+// Module-level cache of per-book breakdown files: slug -> Promise<json|null>.
+// Keyed by slug so reopening the modal or changing chapter never refetches.
+// null means the book's JSON is unavailable (404 / network error) -> CSV fallback.
+const bookJsonCache = new Map();
+
+function loadBookJson(slug) {
+  if (!bookJsonCache.has(slug)) {
+    bookJsonCache.set(slug, (async () => {
+      try {
+        const res = await fetch(`${getBaseUrl()}/chinese_breakdown_books/${slug}.json`);
+        if (!res.ok) return null;
+        return await res.json();
+      } catch {
+        return null;
+      }
+    })());
+  }
+  return bookJsonCache.get(slug);
+}
 
 // Minimal quote-aware CSV parser (glosses like "empty, void" contain commas)
 function parseCsv(text) {
@@ -67,7 +88,6 @@ export default function ChineseBreakdownModal({
   open, onClose,
   bookName, chapter, startVerseNumber,
   isDarkMode, isSepiaMode,
-  data, // preloaded chinese_breakdown.json: { "Genesis": { "1": [verses] } }
 }) {
   const [chap, setChap] = useState(chapter);
   const [verses, setVerses] = useState([]);
@@ -99,12 +119,14 @@ export default function ChineseBreakdownModal({
     setStatus('loading');
     (async () => {
       try {
-        let parsed;
-        if (data) {
-          parsed = data[bookName]?.[String(chap)] || [];
+        const slug = bookName.toLowerCase().replace(/\s+/g, '_');
+        let parsed = null;
+        const bookData = await loadBookJson(slug);
+        if (bookData) {
+          parsed = bookData[String(chap)] || [];
         } else {
-          const slug = bookName.toLowerCase().replace(/\s+/g, '_');
-          const res = await fetch(`/chinese_breakdown/${slug}/${slug}_${chap}.csv`);
+          // Fallback: per-chapter CSVs under public/chinese_breakdown/<slug>/
+          const res = await fetch(`${getBaseUrl()}/chinese_breakdown/${slug}/${slug}_${chap}.csv`);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           parsed = rowsToVerses(parseCsv(await res.text()));
         }
@@ -121,7 +143,7 @@ export default function ChineseBreakdownModal({
       }
     })();
     return () => { cancelled = true; };
-  }, [open, bookName, chap, data]);
+  }, [open, bookName, chap]);
 
   // ↑/↓ = verse, ←/→ = chapter, / = read verse in Mandarin, . = Cantonese, Esc = close
   useEffect(() => {
