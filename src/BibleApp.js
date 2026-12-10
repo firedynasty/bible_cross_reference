@@ -6664,10 +6664,15 @@ const BibleApp = () => {
                     if (!el) break;
                     if (el.getBoundingClientRect().bottom > paneRect.top + 40) { topVerse = i; break; }
                   }
-                  window.dispatchEvent(new CustomEvent('openVerseCommentaryAtVerse', { detail: { verseNumber: topVerse } }));
+                  // Link out to the commentary site: /commentary?<book>&<chapter>:<verse>
+                  const activeBook = pane2Book || selectedBook;
+                  const activeChapter = pane2Chapter || selectedChapter;
+                  if (!activeBook || !activeChapter) return;
+                  const bookToken = getBookName(activeBook.abbrev).toLowerCase().replace(/\s+/g, '');
+                  window.open(`https://commentary-rust.vercel.app/commentary?${bookToken}&${activeChapter}:${topVerse}`, '_blank', 'noopener');
                 }}
                 className={`px-2 py-0.5 rounded text-xs font-semibold ${isDarkMode ? 'bg-amber-600 text-white hover:bg-amber-500' : 'bg-amber-500 text-white hover:bg-amber-600'}`}
-                title="View commentary for current verse"
+                title="Open commentary for current verse (new tab)"
               >
                 Commentary
               </button>
