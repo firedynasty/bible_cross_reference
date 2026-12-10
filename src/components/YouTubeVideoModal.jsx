@@ -230,11 +230,10 @@ function formatTime(seconds) {
 
 const YouTubeVideoModal = forwardRef(function YouTubeVideoModal({ open, onClose, onOpen, bookAbbrev, currentChapter, onPlayingChange, onChapterChange, isDramatized = false, ytMode, onYtModeChange }, ref) {
   const [currentTime, setCurrentTime] = useState(0);
-  const [sessionSecs, setSessionSecs] = useState(0);
-  const [calcVerse, setCalcVerse] = useState(null);
   const [playerReady, setPlayerReady] = useState(false);
   const [, setPlaybackRate] = useState(1);
-  const [volume, setVolume] = useState(100);
+  const [, setVolume] = useState(100);
+  const [muted, setMuted] = useState(false);
   const [autoInit] = useState(false);
   const [timerLoops] = useState(40);
   const [timerTimestamp, setTimerTimestamp] = useState('00:00:00');
@@ -339,14 +338,7 @@ const YouTubeVideoModal = forwardRef(function YouTubeVideoModal({ open, onClose,
 
   // Reset chapter seek tracking when modal closes
   useEffect(() => {
-    if (!open) { chapterSeekDone.current = null; setSessionSecs(0); }
-  }, [open]);
-
-  // Session timer — ticks every second while modal is open
-  useEffect(() => {
-    if (!open) return;
-    const id = setInterval(() => setSessionSecs(s => s + 1), 1000);
-    return () => clearInterval(id);
+    if (!open) { chapterSeekDone.current = null; }
   }, [open]);
 
   // Focus the header when the modal opens so the window-level keyboard
@@ -445,6 +437,12 @@ const YouTubeVideoModal = forwardRef(function YouTubeVideoModal({ open, onClose,
           const next = rates[Math.min(rates.length - 1, idx + 1)];
           playerRef.current.setPlaybackRate(next);
           setPlaybackRate(next);
+        } catch {}
+      }
+      if ((e.key === 'm' || e.key === 'M') && !e.metaKey && !e.ctrlKey && !e.altKey && playerRef.current) {
+        try {
+          if (playerRef.current.isMuted()) { playerRef.current.unMute(); setMuted(false); }
+          else { playerRef.current.mute(); setMuted(true); }
         } catch {}
       }
       if (e.key === '-' && playerRef.current) {
@@ -686,6 +684,14 @@ const YouTubeVideoModal = forwardRef(function YouTubeVideoModal({ open, onClose,
     }
   };
 
+  const setLoopToNow = () => {
+    let t = currentTime;
+    try { if (playerRef.current) t = playerRef.current.getCurrentTime(); } catch {}
+    const hms = secsToHMS(t);
+    timerTimestampRef.current = hms;
+    setTimerTimestamp(hms);
+  };
+
   const startTimer = () => {
     if (timerActive) { cancelTimer(); return; }
     if (!playerRef.current) return;
@@ -697,6 +703,51 @@ const YouTubeVideoModal = forwardRef(function YouTubeVideoModal({ open, onClose,
     const loops = Math.max(1, parseInt(timerLoops, 10) || 1);
     setTimerActive(true);
     runTimerLoop(loops);
+  };
+
+  const togglePlayPause = () => {
+    if (!playerRef.current) return;
+    try {
+      if (playerRef.current.getPlayerState() === 1) playerRef.current.pauseVideo();
+      else playerRef.current.playVideo();
+    } catch {}
+  };
+
+  const toggleMute = () => {
+    if (!playerRef.current) return;
+    try {
+      if (playerRef.current.isMuted()) {
+        playerRef.current.unMute();
+        setMuted(false);
+      } else {
+        playerRef.current.mute();
+        setMuted(true);
+      }
+    } catch {}
+  };
+
+  const skipBy = (secs) => {
+    if (!playerRef.current) return;
+    try {
+      const t = Math.max(0, playerRef.current.getCurrentTime() + secs);
+      playerRef.current.seekTo(t, true);
+      setCurrentTime(t);
+      saveTime(bookAbbrev, t, storageKeyRef.current);
+    } catch {}
+  };
+
+  const openBibleGateway = () => {
+    const tsData = isDramatized ? dramatizedChapterTimestamps : youtubeChapterTimestamps;
+    const tsMap = tsData[bookAbbrev];
+    const t = playerRef.current ? (() => { try { return playerRef.current.getCurrentTime(); } catch { return currentTime; } })() : currentTime;
+    const tAdj = t - bookOffsetRef.current;
+    let chapter = currentChapter;
+    if (tsMap) {
+      const chapters = Object.keys(tsMap).map(Number).sort((a, b) => a - b);
+      const found = chapters.slice().reverse().find(c => tsMap[c] <= tAdj);
+      if (found != null) chapter = found;
+    }
+    window.open(`https://www.biblegateway.com/passage/?search=${encodeURIComponent(bookName + ' ' + chapter)}&version=NKJV`, '_blank', 'noopener,noreferrer');
   };
 
   // The player container is always rendered so the iframe stays alive.
@@ -737,32 +788,6 @@ const YouTubeVideoModal = forwardRef(function YouTubeVideoModal({ open, onClose,
                 const pct = Math.min(100, Math.max(0, Math.round((tAdj - chStart) / (chEnd - chStart) * 100)));
                 return ` · ${pct}% of ${totalVerses}v`;
               })()} — {isDramatized ? 'Dramatized' : 'Audio'}</span>
-              {currentChapter && (
-                <button
-                  onClick={() => {
-                    const tsData = isDramatized ? dramatizedChapterTimestamps : youtubeChapterTimestamps;
-                    const tsMap = tsData[bookAbbrev];
-                    const totalVerses = (VERSE_COUNTS[bookAbbrev] || [])[currentChapter - 1];
-                    if (!tsMap || !totalVerses) { setCalcVerse(null); return; }
-                    const chStart = tsMap[currentChapter];
-                    if (chStart == null) { setCalcVerse(null); return; }
-                    const chapters = Object.keys(tsMap).map(Number).sort((a, b) => a - b);
-                    const nextCh = chapters.find(c => c > currentChapter);
-                    const chEnd = nextCh != null ? tsMap[nextCh] : null;
-                    if (chEnd == null) { setCalcVerse(null); return; }
-                    const t = playerRef.current ? (() => { try { return playerRef.current.getCurrentTime(); } catch { return currentTime; } })() : currentTime;
-                    const tAdj = t - bookOffsetRef.current;
-                    const pct = Math.min(1, Math.max(0, (tAdj - chStart) / (chEnd - chStart)));
-                    const verse = Math.max(1, Math.round(pct * totalVerses));
-                    setCalcVerse(`~v.${verse}`);
-                  }}
-                  style={{padding:'2px 6px',background:'#444',color:'#ccc',cursor:'pointer',border:'none',borderRadius:3,fontSize:10}}
-                  title="Calculate approximate verse from current position"
-                >calc</button>
-              )}
-              {calcVerse && (
-                <span className="text-xs text-yellow-400 font-mono">{calcVerse}</span>
-              )}
               {onYtModeChange && (
                 <span className="flex rounded overflow-hidden" style={{fontSize:10,border:'1px solid #555'}}>
                   {['kjv','drm'].map(mode => (
@@ -774,182 +799,51 @@ const YouTubeVideoModal = forwardRef(function YouTubeVideoModal({ open, onClose,
                   ))}
                 </span>
               )}
-              <span className="text-sm text-gray-400 font-mono">{formatTime(currentTime)} · {Math.floor(currentTime)}s</span>
-              <span className="text-sm text-gray-500 font-mono">⏱ {formatTime(sessionSecs)}</span>
-              <button
-                onClick={() => navigator.clipboard.writeText(String(Math.floor(currentTime))).catch(() => {})}
-                className="text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300"
-                title={`Copy current position as seconds (${Math.floor(currentTime)}s)`}
-              >
-                copy s
-              </button>
-              {currentChapter && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    const tsData = isDramatized ? dramatizedChapterTimestamps : youtubeChapterTimestamps;
-                    const tsMap = tsData[bookAbbrev];
-                    const t = playerRef.current ? (() => { try { return playerRef.current.getCurrentTime(); } catch { return currentTime; } })() : currentTime;
-                    const tAdj = t - bookOffsetRef.current;
-                    let chapter = currentChapter;
-                    if (tsMap) {
-                      const chapters = Object.keys(tsMap).map(Number).sort((a, b) => a - b);
-                      const found = chapters.slice().reverse().find(c => tsMap[c] <= tAdj);
-                      if (found != null) chapter = found;
-                    }
-                    window.open(`https://www.biblegateway.com/passage/?search=${encodeURIComponent(bookName + ' ' + chapter)}&version=NKJV`, '_blank', 'noopener,noreferrer');
-                  }}
-                  className="text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300"
-                  title={`Open current chapter in BibleGateway NKJV (calculated from audio position)`}
-                >
-                  BG NKJV
-                </button>
-              )}
+              <span className="text-sm text-gray-400 font-mono">{formatTime(currentTime)}</span>
               {videoId && (
                 <>
-                  {(() => {
-                    const tsData = isDramatized ? dramatizedChapterTimestamps : youtubeChapterTimestamps;
-                    const bookTimestamps = tsData[bookAbbrev];
-                    if (!bookTimestamps) return null;
-                    const chapters = Object.keys(bookTimestamps).map(Number).sort((a, b) => a - b);
-                    return (
-                      <select
-                        className="border border-gray-600 bg-gray-800 text-gray-200 rounded px-1 py-0 text-sm"
-                        style={{minWidth: '40px'}}
-                        value=""
-                        onChange={(e) => {
-                          const ch = parseInt(e.target.value, 10);
-                          if (!ch || !playerRef.current) return;
-                          let targetCh = ch;
-                          while (targetCh >= 1 && bookTimestamps[targetCh] == null) { targetCh--; }
-                          if (targetCh < 1) return;
-                          const ts = bookTimestamps[targetCh] + bookOffsetRef.current;
-                          try {
-                            playerRef.current.seekTo(ts, true);
-                            setCurrentTime(ts);
-                            saveTime(bookAbbrev, ts, storageKeyRef.current);
-                            chapterSeekDone.current = `${bookAbbrev}-${ch}`;
-                            if (onChapterChangeRef.current) onChapterChangeRef.current(ch);
-                          } catch {}
-                        }}
-                        title="Jump to chapter timestamp"
-                      >
-                        <option value="" disabled>ch</option>
-                        {chapters.map(ch => (
-                          <option key={ch} value={ch}>{ch}</option>
-                        ))}
-                      </select>
-                    );
-                  })()}
-                  {currentChapter && (() => {
-                    const tsData = isDramatized ? dramatizedChapterTimestamps : youtubeChapterTimestamps;
-                    const bookTimestamps = tsData[bookAbbrev];
-                    if (!bookTimestamps) return null;
-                    return (
-                      <button
-                        onClick={() => {
-                          if (!playerRef.current) return;
-                          let ch = currentChapter;
-                          while (ch >= 1 && bookTimestamps[ch] == null) { ch--; }
-                          if (ch < 1) return;
-                          const ts = bookTimestamps[ch] + bookOffsetRef.current;
-                          try {
-                            playerRef.current.seekTo(ts, true);
-                            setCurrentTime(ts);
-                            saveTime(bookAbbrev, ts, storageKeyRef.current);
-                            chapterSeekDone.current = `${bookAbbrev}-${currentChapter}`;
-                          } catch {}
-                        }}
-                        className="text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300"
-                        title={`Restart chapter ${currentChapter} (t)`}
-                      >
-                        ↻ ch(t)
-                      </button>
-                    );
-                  })()}
                   <button
-                    onClick={() => {
-                      if (playerRef.current) {
-                        try {
-                          const t = Math.max(0, playerRef.current.getCurrentTime() - 25);
-                          playerRef.current.seekTo(t, true);
-                          setCurrentTime(t);
-                          saveTime(bookAbbrev, t, storageKeyRef.current);
-                        } catch {}
-                      }
-                    }}
-                    className="text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300"
-                  >
-                    -25s(2)
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (playerRef.current) {
-                        try {
-                          const t = Math.max(0, playerRef.current.getCurrentTime() - 10);
-                          playerRef.current.seekTo(t, true);
-                          setCurrentTime(t);
-                          saveTime(bookAbbrev, t, storageKeyRef.current);
-                        } catch {}
-                      }
-                    }}
+                    onClick={() => skipBy(-10)}
                     className="text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300"
                     title="Back 10 seconds ([)"
                   >
-                    -10s([)
+                    -10s
                   </button>
-                  &nbsp;&nbsp;
                   <button
-                    onClick={() => {
-                      if (playerRef.current) {
-                        try {
-                          const t = playerRef.current.getCurrentTime() + 25;
-                          playerRef.current.seekTo(t, true);
-                          setCurrentTime(t);
-                          saveTime(bookAbbrev, t, storageKeyRef.current);
-                        } catch {}
-                      }
-                    }}
+                    onClick={togglePlayPause}
                     className="text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300"
+                    title="Play / pause (r)"
                   >
-                    +25s(3)
+                    ▶/⏸
                   </button>
-                  &nbsp;&nbsp;
                   <button
-                    onClick={() => {
-                      if (playerRef.current) {
-                        try {
-                          const cur = playerRef.current.getVolume();
-                          const next = Math.max(0, cur - 10);
-                          playerRef.current.setVolume(next);
-                          setVolume(next);
-                        } catch {}
-                      }
-                    }}
+                    onClick={() => skipBy(10)}
                     className="text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300"
-                    title="Volume down (-)"
+                    title="Forward 10 seconds (])"
                   >
-                    vol-
+                    +10s
                   </button>
-                  <span className="text-xs text-gray-400 px-1">{volume}%</span>
                   <button
-                    onClick={() => {
-                      if (playerRef.current) {
-                        try {
-                          const cur = playerRef.current.getVolume();
-                          const next = Math.min(100, cur + 10);
-                          playerRef.current.setVolume(next);
-                          setVolume(next);
-                        } catch {}
-                      }
-                    }}
-                    className="text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300"
-                    title="Volume up (+)"
+                    onClick={toggleMute}
+                    className={`text-xs px-2 py-0.5 rounded hover:bg-gray-600 ${muted ? 'bg-red-800 text-white' : 'bg-gray-700 text-gray-300'}`}
+                    title={muted ? 'Unmute (m)' : 'Mute (m)'}
+                    aria-pressed={muted}
                   >
-                    vol+
+                    {muted ? '🔇' : '🔊'}
                   </button>
-                  &nbsp;&nbsp;
+                  <a
+                    href={`https://www.youtube.com/watch?v=${videoId}&t=${Math.floor(currentTime)}s`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-1 py-0.5 rounded bg-gray-700 hover:bg-gray-600 flex items-center"
+                    title="Open this video on YouTube at the current position"
+                    aria-label="Open on YouTube"
+                  >
+                    <svg viewBox="0 0 68 48" width="22" height="16" aria-hidden="true">
+                      <path d="M66.5 7.7s-.7-4.7-2.7-6.8C61-1.7 58-1.7 56.6-1.9 47.3-2.6 34-2.6 34-2.6s-13.3 0-22.6.7C10-1.7 7-1.7 4.2.9 2.2 3 1.5 7.7 1.5 7.7S.8 13.2.8 18.8v5.2c0 5.5.7 11.1.7 11.1s.7 4.7 2.7 6.8c2.8 2.6 6.4 2.5 8 2.8 5.8.5 24.8.7 24.8.7s13.3 0 22.6-.7c1.4-.2 4.4-.2 7.2-2.8 2-2.1 2.7-6.8 2.7-6.8s.7-5.5.7-11.1v-5.2c0-5.6-.7-11.1-.7-11.1z" fill="red"></path>
+                      <path d="M27 14l18 10-18 10z" fill="#fff"></path>
+                    </svg>
+                  </a>
                   <input
                     type="text"
                     value={timerTimestamp}
@@ -959,6 +853,13 @@ const YouTubeVideoModal = forwardRef(function YouTubeVideoModal({ open, onClose,
                     title="Loop back to this timestamp (HH:MM:SS)"
                     placeholder="00:00:00"
                   />
+                  <button
+                    onClick={setLoopToNow}
+                    className="text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300"
+                    title="Put the current video time in the loop box"
+                  >
+                    now
+                  </button>
                   <button
                     onClick={startTimer}
                     className={`text-xs px-2 py-0.5 rounded text-white font-bold ${timerActive ? 'bg-red-700 hover:bg-red-600' : 'bg-orange-600 hover:bg-orange-500'}`}
@@ -975,33 +876,16 @@ const YouTubeVideoModal = forwardRef(function YouTubeVideoModal({ open, onClose,
                       {timerPaused ? '▶ resume' : '⏸ pause'}
                     </button>
                   )}
-                  <button
-                    onClick={onClose}
-                    className="text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300"
-                    title="Close the modal (y)"
-                  >
-                    close(y)
-                  </button>
-                  <button
-                    onClick={() => seekPlayerToChapter(bookAbbrev, currentChapter)}
-                    className="text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300"
-                    title="Jump the video to the start of this chapter (t)"
-                  >
-                    ch(t)
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (!playerRef.current) return;
-                      try {
-                        if (playerRef.current.getPlayerState() === 1) playerRef.current.pauseVideo();
-                        else playerRef.current.playVideo();
-                      } catch {}
-                    }}
-                    className="text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300"
-                    title="Play / pause (r)"
-                  >
-                    ▶/⏸(r)
-                  </button>
+                  {currentChapter && (
+                    <button
+                      type="button"
+                      onClick={openBibleGateway}
+                      className="text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300"
+                      title="Open current chapter in BibleGateway NKJV (calculated from audio position)"
+                    >
+                      BG NKJV
+                    </button>
+                  )}
                 </>
               )}
             </h2>
