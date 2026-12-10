@@ -4664,6 +4664,8 @@ const BibleApp = () => {
       // 'e' key - open Ref prompt modal
       else if (e.key === 'e' || e.key === 'E' || e.keyCode === 69) {
         if (!showWordsModal && !showQuiz2Modal && !showQuizModal && !showBucketsModal && !showCursiveModal && !showBreatheModal && !showSearchModal && !showYouTubeModal && !showRefPrompt) {
+          setTextPasteContent('');
+          setTextParsedRefs([]);
           setShowRefPrompt(true);
         }
         e.preventDefault();
@@ -7531,7 +7533,7 @@ const BibleApp = () => {
               showPane2Syllables={showPane2Syllables}
               onTogglePane2Syllables={() => setShowPane2Syllables(s => { const next = !s; localStorage.setItem('bible-pane2-syllables', next); return next; })}
               syllabifyText={syllabifyText}
-              onRefPrompt={() => { setShowRefPrompt(true); }}
+              onRefPrompt={() => { setTextPasteContent(''); setTextParsedRefs([]); setShowRefPrompt(true); }}
               onClipboardRef={async () => {
                 try {
                   const text = (await navigator.clipboard.readText()).trim();
