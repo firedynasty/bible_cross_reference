@@ -16,6 +16,8 @@ import { getRhymeAudioUrl } from './data/rhymeAudio';
 import { getBaseUrl } from './lib/utils';
 import ChapterAudioModal from './components/ChapterAudioModal';
 import RhymeSongsModal from './components/RhymeSongsModal';
+import CopyChaptersModal from './components/CopyChaptersModal';
+import { copyChapterBooks } from './lib/copyChapters';
 
 // Import Firebase modules
 import { initializeApp } from 'firebase/app';
@@ -1690,7 +1692,7 @@ const BibleApp = () => {
     'fontPlus', 'youtube', 'youtubeDramatized', 'lang', 'soaking', 'classical', 'classicalPlay', 'chapterAudio', 'verseSelect', 'panePill',
     'qa', 'quiz', 'words', 'recite', 'cursive', 'breathe', 'repeat', 'pane1Verse', 'snippets', 'goTextR', 'oaiKey',
     'oaiRead', 'kjvRead', 'ttsChpCopy', 'clipboardRef', 'searchNiv', 'pane2Only', 'scriptureWriting', 'outline', 'intro',
-    'memorize', 'commentary', 'hints', 'summary', 'rhymeSongs'
+    'memorize', 'commentary', 'hints', 'summary', 'rhymeSongs', 'copyChapters'
   ];
   const featureLabels = {
     search: 'Story', rhyme: 'Rhyme', storyAudio: 'Story ▶/⏸', chpCopy: 'Chp📋',
@@ -1705,7 +1707,7 @@ const BibleApp = () => {
     breathe: 'br_ (Breathe)', repeat: 'Repeat', pane1Verse: 'Pane1 Verse', snippets: 'Snippets', goTextR: 'Go:TextR', oaiKey: 'Key',
     oaiRead: 'Read (OpenAI)', kjvRead: 'Read:KJV', ttsChpCopy: 'TTS Chp📋', clipboardRef: 'ch:v', searchNiv: 'search-.com',
     pane2Only: 'P2 Only', scriptureWriting: 'Scripture Writing', outline: 'Outline(o)', intro: 'Intro', summary: 'Summary(k)',
-    memorize: 'Memorize', commentary: 'Commentary', hints: 'Hints', rhymeSongs: '🎤 Songs'
+    memorize: 'Memorize', commentary: 'Commentary', hints: 'Hints', rhymeSongs: '🎤 Songs', copyChapters: 'Copy Chapters (⇧C)'
   };
   const rhymeBooks = [
     { abbrev: 'gn', name: 'Genesis', chapters: 50 },
@@ -2010,6 +2012,10 @@ const BibleApp = () => {
 
   // State for Breathe Modal
   const [showBreatheModal, setShowBreatheModal] = useState(false);
+
+  // State for copying multiple chapters from Pane 1's book
+  const [showCopyChaptersModal, setShowCopyChaptersModal] = useState(false);
+  const closeCopyChaptersModal = useCallback(() => setShowCopyChaptersModal(false), []);
 
   // State for Outline Modal
   const [showOutlineModal, setShowOutlineModal] = useState(false);
@@ -4188,6 +4194,9 @@ const BibleApp = () => {
     const isManuallyScrollingRef = isManuallyScrolling;
 
     const handleKeyDown = (e) => {
+      // The copy chapters modal handles Escape itself; disable app shortcuts while it is open.
+      if (showCopyChaptersModal) return;
+
       // Cursive modal: Escape restarts, ArrowRight/Left navigates buckets, ArrowDown/Up scrolls output; all other shortcuts disabled
       if (showCursiveModal) {
         if (e.key === 'Escape') {
@@ -4251,7 +4260,14 @@ const BibleApp = () => {
       if ((e.target.tagName === 'INPUT' && !e.target.hasAttribute('data-verse-cb')) || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') {
         return;
       }
-      
+
+      // Shift+C - choose and copy chapters from Pane 1's book (Bible text is always WEB)
+      if (e.key === 'C' && !e.metaKey && !e.ctrlKey && !e.altKey && selectedBookRef.current) {
+        e.preventDefault();
+        setShowCopyChaptersModal(true);
+        return;
+      }
+
       // 'w' key - toggle Words noun pairs modal
       if (e.key === 'w' && !showQuiz2Modal && !showQuizModal && !showBucketsModal && !showCursiveModal && !showBreatheModal && !showSearchModal) {
         e.preventDefault();
@@ -5043,7 +5059,7 @@ const BibleApp = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedTranslation, showSidebar, showQuizModal, showSearchModal, storyIntroTab, showCollectionModal, collectionVersePreview, showDropboxModal, showBucketsModal, showCursiveModal, showBreatheModal, showWordsModal, showQuiz2Modal, showYouTubeModal, showDramatizedModal, showRefPrompt, showBookNavModal, loadStorytimeForCurrent, showOutlineModal, verseModalData, memorizeModalData, chineseBreakdownData, dropboxAccessToken]);
+  }, [selectedTranslation, showSidebar, showQuizModal, showSearchModal, storyIntroTab, showCollectionModal, collectionVersePreview, showDropboxModal, showBucketsModal, showCursiveModal, showBreatheModal, showWordsModal, showQuiz2Modal, showYouTubeModal, showDramatizedModal, showRefPrompt, showBookNavModal, loadStorytimeForCurrent, showOutlineModal, verseModalData, memorizeModalData, chineseBreakdownData, dropboxAccessToken, showCopyChaptersModal]);
   
   // Save reading position to localStorage when it changes
   useEffect(() => {
@@ -6745,6 +6761,16 @@ const BibleApp = () => {
                     </option>
                   ))}
                 </select>
+
+                {isFeatureVisible('copyChapters') && (
+                  <button
+                    onClick={() => setShowCopyChaptersModal(true)}
+                    className={`ml-2 px-2 py-0.5 rounded text-xs font-semibold ${isDarkMode ? 'bg-blue-600 text-white hover:bg-blue-500' : 'bg-blue-500 text-white hover:bg-blue-600'}`}
+                    title="Copy chapters from this book (Shift+C); Bible text is always WEB"
+                  >
+                    Copy chapters
+                  </button>
+                )}
 
                 {/* Pane 2 translation picker */}
                 <div className="relative">
@@ -12697,6 +12723,14 @@ const BibleApp = () => {
         );
       })()}
 
+      <CopyChaptersModal
+        isOpen={showCopyChaptersModal && !!selectedBook}
+        onClose={closeCopyChaptersModal}
+        books={copyChapterBooks}
+        initialBookIndex={Math.max(0, copyChapterBooks.findIndex(book => book.name === (selectedBook?.book || getBookName(selectedBook?.abbrev))))}
+        isDarkMode={isDarkMode}
+        isSepiaMode={isSepiaMode}
+      />
       <FurtherReadingModal open={showFiguresModal} onClose={() => setShowFiguresModal(false)} />
       <SongMemorizeModal
         open={!!songMemorizeData?.sections?.length}

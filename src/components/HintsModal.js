@@ -11,6 +11,7 @@ const HINTS = [
     ['[ / ]', 'Previous / next verse'],
     ['e', 'Go to a Bible reference'],
     ['v', 'Go to the chapter:verse on the clipboard'],
+    ['Shift+C', 'Choose and copy chapters'],
   ]],
   ['Modals', [
     ['m / c', 'Commentary for the top verse in pane 2'],
